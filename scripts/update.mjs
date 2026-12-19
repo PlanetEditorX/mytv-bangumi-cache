@@ -2,12 +2,21 @@ import { mkdir, writeFile } from "node:fs/promises";
 
 const UA = "mytv-bangumi-cache/1.0 (+https://github.com/PlanetEditorX/mytv-bangumi-cache)";
 const BROADCAST = /^R\/(.+)\/P(\d+)D$/;
+const API = "https://api.bgm.tv";
+const RANK_TOTAL = 200;
+const RANK_PAGE = 50;
+const YEAR_FIRST = 2015;
+const YEAR_PAGE = 20;
+const YEAR_PAGES = 3;
 
-async function fetchText(url, retries = 3) {
+async function fetchWithRetry(url, init = {}, retries = 3) {
   let lastError;
   for (let i = 0; i < retries; i += 1) {
     try {
-      const response = await fetch(url, { headers: { "User-Agent": UA } });
+      const response = await fetch(url, {
+        ...init,
+        headers: { "User-Agent": UA, Accept: "application/json", ...(init.headers || {}) },
+      });
       if (!response.ok) throw new Error(`${response.status} ${url}`);
       return await response.text();
     } catch (error) {
@@ -18,8 +27,16 @@ async function fetchText(url, retries = 3) {
   throw lastError;
 }
 
+async function fetchText(url) {
+  return fetchWithRetry(url);
+}
+
+async function fetchJson(url, init) {
+  return JSON.parse(await fetchWithRetry(url, init));
+}
+
 async function fetchCalendar() {
-  return fetchText("https://api.bgm.tv/calendar");
+  return fetchText(`${API}/calendar`);
 }
 
 async function fetchMonth(year, month) {
@@ -54,6 +71,49 @@ function parseRules(items) {
   return out;
 }
 
+async function fetchRank() {
+  const items = [];
+  for (let offset = 0; offset < RANK_TOTAL; offset += RANK_PAGE) {
+    const data = await fetchJson(`${API}/v0/subjects?type=2&sort=rank&limit=${RANK_PAGE}&offset=${offset}`);
+    const page = Array.isArray(data?.data) ? data.data : [];
+    items.push(...page);
+    if (page.length < RANK_PAGE) break;
+  }
+  return items;
+}
+
+function searchPayload(from, to, sort) {
+  return JSON.stringify({
+    keyword: "",
+    sort,
+    filter: {
+      type: [2],
+      air_date: from ? [`>=${from}`, `<${to}`] : [`<${to}`],
+      nsfw: false,
+    },
+  });
+}
+
+async function fetchYear(from, to, sort) {
+  const items = [];
+  for (let page = 0; page < YEAR_PAGES; page += 1) {
+    const data = await fetchJson(`${API}/v0/search/subjects?limit=${YEAR_PAGE}&offset=${page * YEAR_PAGE}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: searchPayload(from, to, sort),
+    });
+    const batch = Array.isArray(data?.data) ? data.data : [];
+    items.push(...batch);
+    if (batch.length < YEAR_PAGE) break;
+  }
+  return items;
+}
+
+async function writeJson(path, value) {
+  await writeFile(path, `${JSON.stringify(value)}\n`);
+  console.log(`${path} items=${Array.isArray(value) ? value.length : Object.keys(value).length}`);
+}
+
 const calendar = JSON.parse(await fetchCalendar());
 const now = new Date();
 const rules = {};
@@ -64,6 +124,22 @@ for (let offset = -1; offset <= 2; offset += 1) {
 }
 
 await mkdir("data", { recursive: true });
-await writeFile("data/calendar.json", `${JSON.stringify(calendar)}\n`);
-await writeFile("data/broadcast-rules.json", `${JSON.stringify(rules)}\n`);
-console.log(`calendar days=${calendar.length} rules=${Object.keys(rules).length}`);
+await writeJson("data/calendar.json", calendar);
+await writeJson("data/broadcast-rules.json", rules);
+
+const rank = await fetchRank();
+await writeJson("data/rank.json", rank);
+
+const currentYear = now.getFullYear();
+for (let year = YEAR_FIRST; year <= currentYear; year += 1) {
+  const from = `${String(year).padStart(4, "0")}-01-01`;
+  const to = `${String(year + 1).padStart(4, "0")}-01-01`;
+  await writeJson(`data/year-${year}-heat.json`, await fetchYear(from, to, "heat"));
+  await writeJson(`data/year-${year}-rank.json`, await fetchYear(from, to, "rank"));
+}
+
+const before = `${String(YEAR_FIRST + 3).padStart(4, "0")}-01-01`;
+await writeJson(`data/before-${YEAR_FIRST + 3}-heat.json`, await fetchYear("", before, "heat"));
+await writeJson(`data/before-${YEAR_FIRST + 3}-rank.json`, await fetchYear("", before, "rank"));
+
+console.log(`done rank=${rank.length} years=${currentYear - YEAR_FIRST + 1}`);
