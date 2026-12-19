@@ -8,6 +8,8 @@ const RANK_PAGE = 50;
 const YEAR_FIRST = 2015;
 const YEAR_PAGE = 20;
 const YEAR_PAGES = 3;
+const YEAR_SCORE_PAGES = 8;
+const YEAR_SCORE_MIN_VOTES = 100;
 
 async function fetchWithRetry(url, init = {}, retries = 3) {
   let lastError;
@@ -95,8 +97,9 @@ function searchPayload(from, to, sort) {
 }
 
 async function fetchYear(from, to, sort) {
+  const pages = sort === "score" ? YEAR_SCORE_PAGES : YEAR_PAGES;
   const items = [];
-  for (let page = 0; page < YEAR_PAGES; page += 1) {
+  for (let page = 0; page < pages; page += 1) {
     const data = await fetchJson(`${API}/v0/search/subjects?limit=${YEAR_PAGE}&offset=${page * YEAR_PAGE}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -105,8 +108,13 @@ async function fetchYear(from, to, sort) {
     const batch = Array.isArray(data?.data) ? data.data : [];
     items.push(...batch);
     if (batch.length < YEAR_PAGE) break;
+    if (sort === "score" && items.filter((item) => (item.rating?.total || 0) >= YEAR_SCORE_MIN_VOTES).length >= 60) {
+      break;
+    }
   }
-  return items;
+  if (sort !== "score") return items;
+  // 评分榜排除「1 人打 10 分」的冷门条目，只保留有一定投票量的。
+  return items.filter((item) => (item.rating?.total || 0) >= YEAR_SCORE_MIN_VOTES).slice(0, 60);
 }
 
 async function writeJson(path, value) {
