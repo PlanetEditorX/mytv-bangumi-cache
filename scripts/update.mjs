@@ -135,11 +135,11 @@ for (let year = YEAR_FIRST; year <= currentYear; year += 1) {
   const from = `${String(year).padStart(4, "0")}-01-01`;
   const to = `${String(year + 1).padStart(4, "0")}-01-01`;
   await writeJson(`data/year-${year}-heat.json`, await fetchYear(from, to, "heat"));
-  await writeJson(`data/year-${year}-rank.json`, await fetchYear(from, to, "rank"));
+  await writeJson(`data/year-${year}-score.json`, await fetchYear(from, to, "score"));
 }
 
 const before = `${String(YEAR_FIRST + 3).padStart(4, "0")}-01-01`;
 await writeJson(`data/before-${YEAR_FIRST + 3}-heat.json`, await fetchYear("", before, "heat"));
-await writeJson(`data/before-${YEAR_FIRST + 3}-rank.json`, await fetchYear("", before, "rank"));
+await writeJson(`data/before-${YEAR_FIRST + 3}-score.json`, await fetchYear("", before, "score"));
 
 console.log(`done rank=${rank.length} years=${currentYear - YEAR_FIRST + 1}`);
